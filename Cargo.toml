@@ -9,7 +9,8 @@ core-foundation = "0.10"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "time", "local-time"] }
+time = { version = "0.3", features = ["local-offset"] }
 tracing-appender = "0.2"
 signal-hook = "0.4"
 anyhow = "1"
