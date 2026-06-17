@@ -2,20 +2,20 @@ mod config;
 mod filter;
 mod logger;
 
-use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
 use core_graphics::event::{
     CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
     CallbackResult,
 };
 use signal_hook::{consts::*, iterator::Signals};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use config::Config;
-use filter::Filter;
+use filter::{FilterConfig, should_drop};
+use std::collections::HashMap;
 use tracing::{error, info, warn};
 
 // ============================================================
@@ -45,18 +45,20 @@ fn ensure_accessibility_permission() -> anyhow::Result<()> {
     }
 
     warn!("accessibility permission: not granted, requesting...");
-    eprintln!("xuxing: 需要辅助功能权限才能拦截键盘事件。");
-    eprintln!("xuxing: 即将弹出系统授权对话框，请在对话框中允许。");
+    warn!("需要辅助功能权限才能拦截键盘事件。");
+    warn!("即将弹出系统授权对话框，请在对话框中允许。");
 
     // 弹出系统授权对话框
-    unsafe { CGRequestListenEventAccess(); }
+    unsafe {
+        CGRequestListenEventAccess();
+    }
 
     // 等待用户授权（系统对话框是异步的，轮询检查）
     for i in 1..=30 {
         thread::sleep(Duration::from_secs(1));
         if unsafe { CGPreflightListenEventAccess() } {
             info!("accessibility permission: granted after {}s", i);
-            eprintln!("xuxing: 辅助功能权限已授予。");
+            info!("辅助功能权限已授予。");
             return Ok(());
         }
     }
@@ -87,16 +89,15 @@ fn main() -> anyhow::Result<()> {
     let config = Config::load(&config_path)?;
     info!("config loaded from {}", config_path.display());
 
-    // Filter 需要在事件回调中访问，而事件回调运行在 Core Graphics 的线程上，
-    // 所以用 Arc<Mutex<>> 实现多线程共享可变状态。
-    let filter = Arc::new(Mutex::new(Filter::new(
+    // FilterConfig 是只读的，初始化后不再变化，用 Arc 共享给回调。
+    // FilterState 是可变状态，用 Arc<Mutex<>> 在回调中修改。
+    let filter_config = Arc::new(FilterConfig::new(
         config.to_key_delays(),
         config.options.enabled,
-        config.options.ignore_external_keyboard,
-        config.options.ignore_internal_keyboard,
-        config.options.workaround_cmd_space,
-        config.options.aggressive_mode,
-    )));
+        config.options.use_dropped_timestamp,
+        config.options.skip_keyboard_types.clone(),
+    ));
+    let filter_state = Arc::new(Mutex::new(HashMap::new()));
 
     // ============================================================
     // 信号处理线程
@@ -110,43 +111,16 @@ fn main() -> anyhow::Result<()> {
     // 主线程阻塞在 CFRunLoop::run_current() 上等待系统事件。
     // 要退出程序，必须调用 CFRunLoop::get_main().stop() 来终止事件循环。
     // ============================================================
-    let running = Arc::new(AtomicBool::new(true));
-    let r = running.clone();
-    let f = filter.clone();
-    let cfg_path = config_path.clone();
 
-    let mut signals = Signals::new(&[SIGINT, SIGTERM, SIGHUP])?;
+    let mut signals = Signals::new(&[SIGINT, SIGTERM])?;
     std::thread::spawn(move || {
         for sig in signals.forever() {
             match sig {
                 SIGINT | SIGTERM => {
                     info!("received signal {}, shutting down", sig);
-                    r.store(false, Ordering::SeqCst);
                     // 停止主线程的 CFRunLoop，让程序从 run_current() 返回
                     CFRunLoop::get_main().stop();
                     break;
-                }
-                SIGHUP => {
-                    // 热重载配置：重新读取 config.toml 并更新 Filter 参数，
-                    // 无需重启进程。
-                    info!("received SIGHUP, reloading config");
-                    match Config::load(&cfg_path) {
-                        Ok(cfg) => {
-                            let mut flt = f.lock().unwrap();
-                            flt.update_config(
-                                cfg.to_key_delays(),
-                                cfg.options.enabled,
-                                cfg.options.ignore_external_keyboard,
-                                cfg.options.ignore_internal_keyboard,
-                                cfg.options.workaround_cmd_space,
-                                cfg.options.aggressive_mode,
-                            );
-                            info!("config reloaded");
-                        }
-                        Err(e) => {
-                            error!("failed to reload config: {}", e);
-                        }
-                    }
                 }
                 _ => unreachable!(),
             }
@@ -181,7 +155,8 @@ fn main() -> anyhow::Result<()> {
     // 检查并请求辅助功能权限（没有权限则弹出系统授权对话框）
     ensure_accessibility_permission()?;
 
-    let f2 = filter.clone();
+    let cfg = filter_config.clone();
+    let state = filter_state.clone();
     let tap = match CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -192,8 +167,8 @@ fn main() -> anyhow::Result<()> {
             CGEventType::FlagsChanged,
         ],
         move |_proxy, _event_type, event| {
-            let mut flt = f2.lock().unwrap();
-            if flt.should_drop(event) {
+            let mut s = state.lock().unwrap();
+            if should_drop(&cfg, &mut s, event) {
                 CallbackResult::Drop
             } else {
                 CallbackResult::Keep
@@ -238,8 +213,8 @@ fn main() -> anyhow::Result<()> {
     tap.enable();
 
     info!("event tap created, entering run loop");
-    eprintln!(
-        "xuxing: running (pid={}), log at {}",
+    info!(
+        "running (pid={}), log at {}",
         std::process::id(),
         log_path.display()
     );

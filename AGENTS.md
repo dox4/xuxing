@@ -94,7 +94,7 @@ let tap = CGEventTap::new(...).unwrap(); // will panic on permission denial
 
 - ALWAYS use `anyhow::Result` / `?` for error propagation in `main.rs`
 - ALWAYS log state changes (startup, config reload, shutdown) via the `log` crate
-- ALWAYS handle `SIGINT`, `SIGTERM`, and `SIGHUP` signals
+- ALWAYS handle `SIGINT` and `SIGTERM` signals
 - ALWAYS create the config directory and write a default config if none exists
 
 ### ⚠️ Ask first
@@ -107,7 +107,6 @@ let tap = CGEventTap::new(...).unwrap(); // will panic on permission denial
 
 - NEVER commit `Cargo.lock` changes without corresponding `Cargo.toml` changes
 - NEVER hardcode paths — use `~/.xuxing/` via `std::env::var("HOME")`
-- NEVER remove the `SIGHUP` config-reload handler — it is the only way to change config without restarting
 - NEVER add platform-specific code without `#[cfg(target_os = "macos")]` guards (if cross-platform support is ever added)
 
 ## 8. Related Documentation

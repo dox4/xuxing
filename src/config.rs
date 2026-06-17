@@ -42,31 +42,30 @@ pub struct Options {
     /// 设为 true 后才真正丢弃抖动事件。
     #[serde(default)]
     pub enabled: bool,
-    /// 是否忽略外接键盘（USB/蓝牙键盘）的事件
-    #[serde(default)]
-    pub ignore_external_keyboard: bool,
-    /// 是否忽略内置键盘（MacBook 自带键盘）的事件
-    #[serde(default)]
-    pub ignore_internal_keyboard: bool,
-    /// 是否启用 Cmd+Space 快捷键防误杀。
-    /// 快速按 Cmd+Space 切换输入法时，Space 键可能被误判为抖动，
-    /// 开启此选项后第一次 Cmd+Space 会被放行。
-    #[serde(default)]
-    pub workaround_cmd_space: bool,
-    /// 激进模式：丢弃抖动事件的配对 KeyUp 时也更新时间戳，
+    /// 丢弃抖动事件的配对 KeyUp 时也更新时间戳，
     /// 使后续事件更容易被继续判定为抖动，形成链式拦截。
     #[serde(default)]
-    pub aggressive_mode: bool,
+    pub use_dropped_timestamp: bool,
+    /// 跳过指定 keyboard_type 的事件，不进行防抖过滤。
+    ///
+    /// macOS 为每个键盘设备分配一个 keyboard_type 值，但这个值
+    /// **不能精确区分不同键盘**（同一型号可能在不同机器上返回不同值，
+    /// 同一键盘重新插拔后也可能变化）。此选项仅用于粗略过滤。
+    ///
+    /// TOML 示例：
+    /// ```toml
+    /// skip_keyboard_types = [40, 91]
+    /// ```
+    #[serde(default)]
+    pub skip_keyboard_types: Vec<i64>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
             enabled: false,
-            ignore_external_keyboard: false,
-            ignore_internal_keyboard: false,
-            workaround_cmd_space: false,
-            aggressive_mode: false,
+            use_dropped_timestamp: false,
+            skip_keyboard_types: Vec::new(),
         }
     }
 }
@@ -244,7 +243,7 @@ fn key_name_to_keycode(name: &str) -> Option<usize> {
 impl Default for Config {
     fn default() -> Self {
         let mut delays = HashMap::new();
-        delays.insert("ALL".to_string(), 100);
+        delays.insert("ALL".to_string(), 20);
         Config {
             delays,
             options: Options::default(),
@@ -254,35 +253,36 @@ impl Default for Config {
 
 /// 键码 → 按键名称的静态映射表，O(1) 查找。
 /// 每行注释标注该行起始键码，未列出的键码显示为 `?`。
+#[rustfmt::skip]
 pub static KEYCODE_NAMES: [&str; N_VIRTUAL_KEY] = [
-    //  0    1    2    3    4    5    6    7    8    9
-        "A", "S", "D", "F", "H", "G", "Z", "X", "C", "V",
-    // 10   11   12   13   14   15   16   17   18   19
-        "§", "B", "Q", "W", "E", "R", "Y", "T", "1", "2",
-    // 20   21   22   23   24   25   26   27   28   29
-        "3", "4", "6", "5", "=", "9", "7", "-", "8", "0",
-    // 30   31   32   33   34   35   36       37   38   39
-        "]", "O", "U", "[", "I", "P", "Return", "L", "J", "'",
-    // 40   41   42    43   44   45   46   47   48     49
-        "K", ";", "\\", ",", "/", "N", "M", ".", "Tab", "Space",
-    // 50   51       52   53     54         55     56      57         58       59
-        "`", "Delete", "?", "Esc", "RightCmd", "Cmd", "Shift", "CapsLock", "Option", "Ctrl",
-    // 60           61           62          63   64   65     66   67     68   69
-        "RightShift", "RightOption", "RightCtrl", "Fn", "?", "Kp.", "?", "Kp*", "?", "Kp+",
-    // 70   71        72   73   74   75     76        77   78     79
-        "?", "KpClear", "?", "?", "?", "Kp/", "KpEnter", "?", "Kp-", "?",
-    // 80   81     82     83     84     85     86     87     88     89
-        "?", "Kp=", "Kp0", "Kp1", "Kp2", "Kp3", "Kp4", "Kp5", "Kp6", "Kp7",
-    // 90   91     92     93   94   95   96    97    98    99
-        "?", "Kp8", "Kp9", "?", "?", "?", "F5", "F6", "F7", "F3",
-    // 100   101   102   103   104  105  106  107  108  109
-        "F8", "F9", "?", "F11", "?", "?", "?", "?", "?", "F10",
-    // 110  111   112  113  114  115    116      117      118  119
-        "?", "F12", "?", "?", "?", "Home", "PageUp", "FwdDel", "F4", "End",
-    // 120   121        122  123  124  125  126  127  128  129
-        "F2", "PageDown", "F1", "←", "→", "↓", "↑", "?", "?", "?",
-    // 130  131  132  133  134  135  136  137  138  139
-        "?", "?", "?", "?", "?", "?", "?", "?", "?", "?",
-    // 140  141  142  143  144  145
-        "?", "?", "?", "?", "?", "?",
+    //             0              1            2      3           4       5          6           7         8        9
+                 "A",           "S",         "D",   "F",        "H",    "G",       "Z",        "X",      "C",     "V",
+    //            10             11           12     13          14      15         16          17        18       19
+                 "§",           "B",         "Q",   "W",        "E",    "R",       "Y",        "T",      "1",     "2",
+    //            20             21           22     23          24      25         26          27        28       29
+                 "3",           "4",         "6",   "5",        "=",    "9",       "7",        "-",      "8",     "0",
+    //            30             31           32     33          34      35         36          37        38       39
+                 "]",           "O",         "U",   "[",        "I",    "P",  "Return",        "L",      "J",     "'",
+    //            40             41           42     43          44      45         46          47        48       49
+                 "K",           ";",        "\\",   ",",        "/",    "N",       "M",        ".",    "Tab", "Space",
+    //            50             51           52     53          54      55         56          57        58       59
+                 "`",      "Delete",         "?", "Esc", "RightCmd",  "Cmd",   "Shift", "CapsLock", "Option",  "Ctrl",
+    //            60             61           62     63          64      65         66          67        68       69
+        "RightShift", "RightOption", "RightCtrl",  "Fn",        "?",  "Kp.",       "?",      "Kp*",      "?",   "Kp+",
+    //            70             71           72     73          74      75         76          77        78       79
+                 "?",     "KpClear",         "?",   "?",        "?",  "Kp/", "KpEnter",        "?",    "Kp-",     "?",
+    //            80             81           82     83          84      85         86          87        88       89
+                 "?",         "Kp=",       "Kp0", "Kp1",      "Kp2",  "Kp3",     "Kp4",      "Kp5",    "Kp6",   "Kp7",
+    //            90             91           92     93          94      95         96          97        98       99
+                 "?",         "Kp8",       "Kp9",   "?",        "?",    "?",      "F5",       "F6",     "F7",    "F3",
+    //           100            101          102    103         104     105        106         107       108      109
+                "F8",          "F9",         "?", "F11",        "?",    "?",       "?",        "?",      "?",   "F10",
+    //           110            111          112    113         114     115        116         117       118      119
+                 "?",         "F12",         "?",   "?",        "?", "Home",  "PageUp",   "FwdDel",     "F4",   "End",
+    //           120            121          122    123         124     125        126         127       128      129
+                "F2",    "PageDown",        "F1",   "←",        "→",    "↓",       "↑",        "?",      "?",     "?",
+    //           130            131          132    133         134     135        136         137       138      139
+                 "?",           "?",         "?",   "?",        "?",    "?",       "?",        "?",      "?",     "?",
+    //           140            141          142    143         144     145
+                 "?",           "?",         "?",   "?",        "?",    "?",
 ];

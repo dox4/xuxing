@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::fmt;
+use tracing_subscriber::fmt::time::OffsetTime;
 use tracing_subscriber::EnvFilter;
 
 /// 初始化日志系统，将日志写入 `{log_dir}/xuxing.log`。
@@ -25,13 +26,15 @@ pub fn init(log_dir: &PathBuf) -> (PathBuf, WorkerGuard) {
     let file_appender = tracing_appender::rolling::never(log_dir, "xuxing.log");
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
-    // 日志格式：`2026-05-29T10:30:00.123 INFO xuxing: message`
+    // 日志格式：`2026-05-29T10:30:00.123+08:00 INFO xuxing: message`
+    let timer = OffsetTime::local_rfc_3339().expect("could not get local time offset");
     fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .with_writer(non_blocking)
         .with_target(false)
+        .with_timer(timer)
         .init();
 
     (log_path, guard)
