@@ -134,4 +134,10 @@ src/
 
 ## 许可
 
-MIT License
+本项目采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE License），SPDX 标识为 `LicenseRef-MITNC-1.0`。非 Excluded Party 主体享有使用、修改、分发及商用的 MIT 式权限；Anthropic 及许可证第 2 条定义的 Excluded Party 不获得该许可。完整条款以 [LICENSE](LICENSE) 为准。
+
+本许可证为源码可见许可证，不属于 OSI 批准的开源许可证或 FSF 自由软件许可证。
+
+## 第三方声明
+
+`src/filter.rs` 的键盘抖动过滤逻辑源自 [Unshaky](https://github.com/aahung/Unshaky) 的 `ShakyPressPreventer.m`。Unshaky 的 MIT 许可证及版权声明保存在 [LICENSE-Unshaky](LICENSE-Unshaky)。
