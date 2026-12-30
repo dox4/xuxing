@@ -25,6 +25,7 @@ plist:
 	@echo "Done. Review $(PLIST_OUT) before installing."
 
 install: all
+	codesign -s - $(INSTALL_PATH)
 	@mkdir -p $(HOME)/Library/LaunchAgents
 	cp $(PLIST_OUT) $(PLIST_DST)
 	@echo "Installed to $(PLIST_DST)"

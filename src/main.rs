@@ -10,13 +10,11 @@ use core_graphics::event::{
 use signal_hook::{consts::*, iterator::Signals};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
 
 use config::Config;
-use filter::{FilterConfig, should_drop};
+use filter::{FilterConfig, MouseState, should_drop};
 use std::collections::HashMap;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 // ============================================================
 // macOS 辅助功能权限检查 API（FFI 绑定）
@@ -29,44 +27,34 @@ use tracing::{error, info, warn};
 // ============================================================
 unsafe extern "C" {
     fn CGPreflightListenEventAccess() -> bool;
-    fn CGRequestListenEventAccess();
 }
 
-/// 检查并请求辅助功能权限。
+/// 检查辅助功能权限。
 ///
-/// 先检查是否已有权限，没有则弹出系统授权对话框。
-/// 等待用户授权后重试，最多等待 30 秒。
-/// 如果最终仍未获得权限，返回错误。
+/// 如果未授权，打印手动添加指引并退出。
+/// CGRequestListenEventAccess 对 launchd 启动的后台进程不会弹窗，
+/// 所以不依赖它，直接引导用户手动操作。
 fn ensure_accessibility_permission() -> anyhow::Result<()> {
-    // 先检查是否已有权限
     if unsafe { CGPreflightListenEventAccess() } {
         info!("accessibility permission: granted");
         return Ok(());
     }
 
-    warn!("accessibility permission: not granted, requesting...");
-    warn!("需要辅助功能权限才能拦截键盘事件。");
-    warn!("即将弹出系统授权对话框，请在对话框中允许。");
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "xuxing".into());
 
-    // 弹出系统授权对话框
-    unsafe {
-        CGRequestListenEventAccess();
-    }
+    error!("accessibility permission: not granted");
+    error!("需要辅助功能权限才能拦截键盘事件。");
+    error!("");
+    error!("请手动操作：");
+    error!("  1. 打开 系统设置 → 隐私与安全性 → 辅助功能");
+    error!("  2. 点 + 号，找到并添加: {exe}", exe = exe);
+    error!("  3. 重新启动 xuxing");
+    error!("");
+    error!("注意：每次重新编译后需要在辅助功能中重新添加。");
 
-    // 等待用户授权（系统对话框是异步的，轮询检查）
-    for i in 1..=30 {
-        thread::sleep(Duration::from_secs(1));
-        if unsafe { CGPreflightListenEventAccess() } {
-            info!("accessibility permission: granted after {}s", i);
-            info!("辅助功能权限已授予。");
-            return Ok(());
-        }
-    }
-
-    error!("accessibility permission: denied after 30s timeout");
-    anyhow::bail!(
-        "辅助功能权限未授予。请在 系统设置 → 隐私与安全性 → 辅助功能 中手动添加此程序后重试。"
-    );
+    anyhow::bail!("辅助功能权限未授予，请按上述步骤手动添加后重试。");
 }
 
 /// 配置和数据目录：`~/.xuxing/`
@@ -98,6 +86,7 @@ fn main() -> anyhow::Result<()> {
         config.options.skip_keyboard_types.clone(),
     ));
     let filter_state = Arc::new(Mutex::new(HashMap::new()));
+    let filter_mouse_state = Arc::new(Mutex::new(MouseState::default()));
 
     // ============================================================
     // 信号处理线程
@@ -157,6 +146,7 @@ fn main() -> anyhow::Result<()> {
 
     let cfg = filter_config.clone();
     let state = filter_state.clone();
+    let mouse_state = filter_mouse_state.clone();
     let tap = match CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -165,10 +155,17 @@ fn main() -> anyhow::Result<()> {
             CGEventType::KeyDown,
             CGEventType::KeyUp,
             CGEventType::FlagsChanged,
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            // CGEventType::MouseMoved,
+            CGEventType::ScrollWheel,
         ],
         move |_proxy, _event_type, event| {
             let mut s = state.lock().unwrap();
-            if should_drop(&cfg, &mut s, event) {
+            let mut ms = mouse_state.lock().unwrap();
+            if should_drop(&cfg, &mut s, &mut ms, event) {
                 CallbackResult::Drop
             } else {
                 CallbackResult::Keep

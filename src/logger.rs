@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::time::OffsetTime;
-use tracing_subscriber::EnvFilter;
 
 /// 初始化日志系统，将日志写入 `{log_dir}/xuxing.log`，按天轮转。
 ///

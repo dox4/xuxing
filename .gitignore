@@ -23,3 +23,8 @@ Cargo.lock
 
 # Generated plist (build artifact from `make plist`)
 com.github.dox4.xuxing.plist
+
+
+# Temporary certificate generation artifacts (generated in /tmp, but guard against local leaks)
+
+.DS_Store
