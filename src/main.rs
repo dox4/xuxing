@@ -101,19 +101,12 @@ fn main() -> anyhow::Result<()> {
     // 要退出程序，必须调用 CFRunLoop::get_main().stop() 来终止事件循环。
     // ============================================================
 
-    let mut signals = Signals::new(&[SIGINT, SIGTERM])?;
+    let mut signals = Signals::new([SIGINT, SIGTERM])?;
     std::thread::spawn(move || {
-        for sig in signals.forever() {
-            match sig {
-                SIGINT | SIGTERM => {
-                    info!("received signal {}, shutting down", sig);
-                    // 停止主线程的 CFRunLoop，让程序从 run_current() 返回
-                    CFRunLoop::get_main().stop();
-                    break;
-                }
-                _ => unreachable!(),
-            }
-        }
+        let sig = signals.forever().next().expect("signal iterator is empty");
+        info!("received signal {}, shutting down", sig);
+        // 停止主线程的 CFRunLoop，让程序从 run_current() 返回
+        CFRunLoop::get_main().stop();
     });
 
     // ============================================================

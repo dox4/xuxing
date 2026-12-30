@@ -35,7 +35,7 @@ pub struct Config {
 }
 
 /// 行为选项，对应 TOML 的 `[options]` section。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Options {
     /// 是否启用防抖过滤。
     /// 默认为 false，此时程序只监听事件但不拦截任何按键。
@@ -58,16 +58,6 @@ pub struct Options {
     /// ```
     #[serde(default)]
     pub skip_keyboard_types: Vec<i64>,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            enabled: false,
-            use_dropped_timestamp: false,
-            skip_keyboard_types: Vec::new(),
-        }
-    }
 }
 
 impl Config {

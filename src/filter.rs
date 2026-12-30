@@ -87,7 +87,7 @@ struct KeyRecord {
 
 impl KeyRecord {
     fn should_check(&self, input_event_type: i64) -> bool {
-        return input_event_type == KEY_DOWN && self.event_type == KEY_UP && self.timestamp != 0.0;
+        input_event_type == KEY_DOWN && self.event_type == KEY_UP && self.timestamp != 0.0
     }
 }
 
@@ -165,7 +165,7 @@ pub struct MouseState {
 /// 0. 未启用过滤 → 放行（只监听不拦截）
 /// 1. keyboard_type 在跳过列表中 → 放行
 /// 2. 键码越界或延迟为 0 → 放行
-/// 3. 更新该键的状态（时间戳、事件类型）
+/// 3. 读取该键状态并计算与上次事件的间隔
 /// 4. 如果该键被标记为"丢弃下一个配对 KeyUp" → 丢弃
 /// 5. 抖动检测核心：KeyDown 紧跟在 KeyUp 之后，且间隔 < 配置的延迟 → 丢弃
 pub fn should_drop(
@@ -292,7 +292,7 @@ pub fn should_drop(
     }
 
     // 获取或创建该键盘设备的状态
-    let ks = state.entry(keyboard_type).or_insert_with(KeyMark::default);
+    let ks = state.entry(keyboard_type).or_default();
     let record = &mut ks.records[keycode];
 
     // 计算当前键与上一次事件的时间间隔（毫秒）
