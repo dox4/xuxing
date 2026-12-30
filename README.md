@@ -68,8 +68,8 @@ skip_keyboard_types = []
 # 前台运行（Ctrl+C 停止）
 xuxing
 
-# 或从源码运行
-cargo run
+# 或从源码运行（使用独立构建目录，不替换 LaunchAgent 的程序）
+CARGO_TARGET_DIR=target/run cargo run
 ```
 
 ### 作为 LaunchAgent 开机自启
@@ -92,14 +92,21 @@ make uninstall
 tail -f ~/.xuxing/xuxing.log
 ```
 
-## Makefile 命令
+### 本地固定签名
+
+`make` 使用登录钥匙串中的 `xuxing Development` 自签证书，将 Release 程序签名标识固定为 `com.github.dox4.xuxing`。macOS 通过证书与标识关联辅助功能权限；重新构建必须走 `make` 或 `make release`，不能回退到 ad-hoc 签名。证书仅用于当前用户的代码签名信任；私钥保存在登录钥匙串。删除证书或更改标识会要求重新授权。
+
+`CARGO_TARGET_DIR=target/run cargo run` 不会替换运行服务的 Release 文件，但需为该临时程序单独授予辅助功能权限，或使用 `make` 提供的签名产物。
+
+### Makefile 命令
 
 | 命令 | 说明 |
 |------|------|
 | `make` | Release 构建 + 生成 plist（默认目标） |
 | `make release` | Release 构建 |
 | `make plist` | 生成 LaunchAgent plist 文件 |
-| `make install` | 构建 release + 生成 plist + 安装到 `~/Library/LaunchAgents/` |
+| `make install` | 构建并签名 release + 生成 plist + 安装到 `~/Library/LaunchAgents/` |
+| `make restart` | 重启已注册的 LaunchAgent |
 | `make uninstall` | 卸载 plist |
 | `make check` | 运行 cargo check |
 | `make lint` | 运行 cargo clippy |

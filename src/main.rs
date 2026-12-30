@@ -1,7 +1,10 @@
 mod config;
+mod event_log;
 mod filter;
 mod logger;
 
+use core_foundation::base::TCFType;
+use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
 use core_graphics::event::{
     CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
@@ -9,6 +12,7 @@ use core_graphics::event::{
 };
 use signal_hook::{consts::*, iterator::Signals};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use config::Config;
@@ -27,6 +31,7 @@ use tracing::{error, info};
 // ============================================================
 unsafe extern "C" {
     fn CGPreflightListenEventAccess() -> bool;
+    fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
 }
 
 /// 检查辅助功能权限。
@@ -140,6 +145,8 @@ fn main() -> anyhow::Result<()> {
     let cfg = filter_config.clone();
     let state = filter_state.clone();
     let mouse_state = filter_mouse_state.clone();
+    let tap_port = Arc::new(AtomicUsize::new(0));
+    let tap_port_callback = tap_port.clone();
     let tap = match CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -155,17 +162,37 @@ fn main() -> anyhow::Result<()> {
             // CGEventType::MouseMoved,
             CGEventType::ScrollWheel,
         ],
-        move |_proxy, _event_type, event| {
+        move |_proxy, event_type, event| {
+            if matches!(
+                event_type,
+                CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+            ) {
+                event_log::log_callback_result(event_type, event, "Keep");
+                let port = tap_port_callback.load(Ordering::Relaxed);
+                debug_assert_ne!(port, 0);
+                unsafe { CGEventTapEnable(port as CFMachPortRef, true) }
+                return CallbackResult::Keep;
+            }
+
             let mut s = state.lock().unwrap();
             let mut ms = mouse_state.lock().unwrap();
-            if should_drop(&cfg, &mut s, &mut ms, event) {
+            let dropped = should_drop(&cfg, &mut s, &mut ms, event);
+            let result = if dropped { "Drop" } else { "Keep" };
+            event_log::log_callback_result(event_type, event, result);
+            if dropped {
                 CallbackResult::Drop
             } else {
                 CallbackResult::Keep
             }
         },
     ) {
-        Ok(tap) => tap,
+        Ok(tap) => {
+            tap_port.store(
+                tap.mach_port().as_concrete_TypeRef() as usize,
+                Ordering::Relaxed,
+            );
+            tap
+        }
         Err(_) => {
             error!("failed to create event tap (permission issue?)");
             anyhow::bail!("failed to create event tap");

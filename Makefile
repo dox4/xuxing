@@ -1,4 +1,4 @@
-.PHONY: all plist install uninstall check lint fmt clean
+.PHONY: all plist install restart uninstall check lint fmt clean
 
 # 安装路径 — 默认为当前仓库的 release 构建产物
 INSTALL_PATH ?= $(shell pwd)/target/release/xuxing
@@ -14,6 +14,12 @@ all: release plist
 
 release:
 	cargo build --release
+	@set -e; \
+	tmp="$(INSTALL_PATH).signed.new"; \
+	trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+	cp "$(INSTALL_PATH)" "$$tmp"; \
+	./tools/sign-xuxing.sh "$$tmp"; \
+	mv -f "$$tmp" "$(INSTALL_PATH)"
 
 # ============================================================
 # plist 生成与安装
@@ -25,7 +31,6 @@ plist:
 	@echo "Done. Review $(PLIST_OUT) before installing."
 
 install: all
-	codesign -s - $(INSTALL_PATH)
 	@mkdir -p $(HOME)/Library/LaunchAgents
 	cp $(PLIST_OUT) $(PLIST_DST)
 	@echo "Installed to $(PLIST_DST)"
@@ -35,6 +40,9 @@ install: all
 	@echo ""
 	@echo "To stop the service:"
 	@echo "  launchctl unload $(PLIST_DST)"
+
+restart:
+	launchctl kickstart -k gui/$$(id -u)/com.github.dox4.xuxing
 
 uninstall:
 	-launchctl unload $(PLIST_DST) 2>/dev/null || true

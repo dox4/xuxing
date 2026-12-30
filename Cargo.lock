@@ -565,6 +565,7 @@ dependencies = [
  "anyhow",
  "core-foundation",
  "core-graphics",
+ "foreign-types-shared",
  "serde",
  "signal-hook",
  "time",
